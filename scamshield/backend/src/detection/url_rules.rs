@@ -13,26 +13,44 @@ static URL_SHORTENER_DOMAINS: &[&str] = &[
 static SUSPICIOUS_TLDS: &[&str] = &[
     ".tk", ".ml", ".ga", ".cf", ".gq", ".top", ".xyz", ".club",
     ".online", ".site", ".website", ".link", ".click", ".buzz",
-    ".rest", ".work",
+    ".rest", ".work", ".icu", ".sbs", ".cfd", ".cyou", ".vip",
+    ".xin", ".lol", ".bond",
 ];
 
 static SUSPICIOUS_PATTERNS: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)(secure|login|verify|verification|account|update|confirm|banking|maybank|cimb|paypal|amazon|apple|google|microsoft|netflix)[-_.]").unwrap()
+    Regex::new(r"(?i)(?:(?:^|[-_.])(?:secure|login|signin|verify|verification|account|update|confirm|banking|redelivery|re-?delivery|track|tracking|parcel|delivery|customs|kyc|billing|refund|claim|maybank|cimb|paypal|amazon|apple|google|microsoft|netflix|usps|fedex|dhl|ups|poslaju|royalmail)[-_.]|[-_.](?:secure|login|signin|verify|verification|account|update|confirm|banking|redelivery|re-?delivery|track|tracking|parcel|delivery|customs|kyc|billing|refund|claim)(?:[-_.]|$))").unwrap()
 });
 
 static UNUSUAL_ENCODING: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(%[0-9a-fA-F]{2}){3,}|%[0-9a-fA-F]{2}%[0-9a-fA-F]{2}").unwrap()
 });
 
-const LEGITIMATE_BRANDS: &[(&str, &str)] = &[
-    ("paypal", "paypal.com"),
-    ("amazon", "amazon.com"),
-    ("apple", "apple.com"),
-    ("google", "google.com"),
-    ("microsoft", "microsoft.com"),
-    ("netflix", "netflix.com"),
-    ("maybank", "maybank2u.com.my"),
-    ("cimb", "cimbclicks.com.my"),
+const LEGITIMATE_BRANDS: &[(&str, &[&str])] = &[
+    ("paypal", &["paypal.com", "paypal.me"]),
+    ("amazon", &["amazon.com", "amazon.co.uk", "amazon.in", "amazon.de", "amazon.ca", "amazon.sg", "amazon.com.au", "amzn.to"]),
+    ("apple", &["apple.com", "icloud.com"]),
+    ("google", &["google.com", "gmail.com", "goo.gle"]),
+    ("microsoft", &["microsoft.com", "live.com", "outlook.com", "office.com"]),
+    ("netflix", &["netflix.com"]),
+    ("maybank", &["maybank2u.com.my", "maybank.com"]),
+    ("cimb", &["cimbclicks.com.my", "cimb.com.my", "cimb.com"]),
+    ("usps", &["usps.com"]),
+    ("ups", &["ups.com"]),
+    ("fedex", &["fedex.com"]),
+    ("dhl", &["dhl.com", "dhl.de", "dhl.co.uk"]),
+    ("poslaju", &["poslaju.com.my", "pos.com.my"]),
+    ("royalmail", &["royalmail.com"]),
+    ("canadapost", &["canadapost.ca", "canadapost-postescanada.ca"]),
+    ("auspost", &["auspost.com.au"]),
+    ("singpost", &["singpost.com"]),
+    ("irs", &["irs.gov"]),
+    ("sbi", &["sbi.co.in", "onlinesbi.sbi"]),
+];
+
+const PHISHING_ACTION_TERMS: &[&str] = &[
+    "track", "tracking", "redelivery", "delivery", "parcel", "confirm",
+    "verify", "verification", "login", "signin", "secure", "update",
+    "account", "kyc", "support", "billing", "refund", "claim",
 ];
 
 pub fn analyze_url(raw_url: &str) -> Vec<Finding> {
@@ -188,19 +206,71 @@ pub fn analyze_url(raw_url: &str) -> Vec<Finding> {
         });
     }
 
+    // 9. Explicit Brand Impersonation in Non-Official Domain
+    if let Some(brand) = detect_brand_impersonation(&host_lower) {
+        findings.push(Finding {
+            rule_code: "BRAND_IMPERSONATION".to_string(),
+            category: "impersonation".to_string(),
+            description: format!("Domain impersonates trusted brand '{}' on an unofficial domain", brand),
+            severity: "high".to_string(),
+            score_contribution: 25,
+            evidence: Some(host.to_string()),
+        });
+    }
+
     findings
 }
 
-fn is_misleading_domain(host: &str) -> bool {
-    // If it's a known legitimate domain, it's not misleading
-    for (_brand, domain) in LEGITIMATE_BRANDS {
-        if host == *domain || host.ends_with(&format!(".{}", domain)) {
-            return false;
+fn is_official_brand_domain(host: &str) -> bool {
+    LEGITIMATE_BRANDS.iter().any(|(_brand, domains)| {
+        domains
+            .iter()
+            .any(|domain| host == *domain || host.ends_with(&format!(".{}", domain)))
+    })
+}
+
+fn detect_brand_impersonation(host: &str) -> Option<&'static str> {
+    if is_official_brand_domain(host) {
+        return None;
+    }
+
+    let tokens: Vec<&str> = host
+        .split(|c: char| c == '.' || c == '-' || c == '_')
+        .filter(|t| !t.is_empty())
+        .collect();
+
+    for (brand, _domains) in LEGITIMATE_BRANDS {
+        if tokens.iter().any(|t| *t == *brand) {
+            return Some(brand);
+        }
+
+        // Catch concatenated impersonation like "uspstrack" or "paypalverify" while avoiding false positives like "backups"
+        let has_brand_action_combo = tokens.iter().any(|token| {
+            let brand_match = if brand.len() <= 3 {
+                token.starts_with(brand)
+            } else {
+                token.contains(brand)
+            };
+            brand_match
+                && PHISHING_ACTION_TERMS
+                    .iter()
+                    .any(|term| token.contains(term))
+        });
+
+        if has_brand_action_combo {
+            return Some(brand);
         }
     }
 
-    // Check if host matches suspicious keywords or brand names in a non-authoritative domain
-    SUSPICIOUS_PATTERNS.is_match(host)
+    None
+}
+
+fn is_misleading_domain(host: &str) -> bool {
+    if is_official_brand_domain(host) {
+        return false;
+    }
+
+    detect_brand_impersonation(host).is_some() || SUSPICIOUS_PATTERNS.is_match(host)
 }
 
 fn is_ip_address(host: &str) -> bool {

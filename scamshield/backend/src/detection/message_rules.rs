@@ -8,7 +8,7 @@ static SCHEME_URL_PATTERN: Lazy<Regex> = Lazy::new(|| {
 });
 
 static BARE_DOMAIN_URL_PATTERN: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"(?i)\b(?:[a-zA-Z0-9-]+\.)+(?:com|net|org|xyz|tk|ml|ga|cf|gq|top|club|online|site|website|link|click|io|me|co|ly|my|app|info)(?:/[^\s<>"{}|\\^\[\]`]*)?"#).unwrap()
+    Regex::new(r#"(?i)\b(?:[a-zA-Z0-9-]+\.)+(?:com|net|org|xyz|tk|ml|ga|cf|gq|top|club|online|site|website|link|click|io|me|co|ly|my|app|info|cc|biz|pro|live|shop|store|vip|icu|sbs|cfd|cyou|lol|bond|lat|xin|buzz|rest|work|tech|cloud|support)(?:/[^\s<>"{}|\\^\[\]`]*)?"#).unwrap()
 });
 
 fn clean_url(raw: &str) -> &str {

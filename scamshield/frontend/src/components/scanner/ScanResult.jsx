@@ -53,7 +53,18 @@ function ScanResult({ result }) {
                 </CardDescription>
               </div>
             </div>
-            <RiskBadge level={risk_level} />
+            <div className="flex flex-wrap items-center gap-2">
+              {is_ai_powered ? (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                  <Sparkles className="h-3 w-3 text-blue-600" /> Google Gemini AI
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                  Heuristic Engine (AI Fallback)
+                </span>
+              )}
+              <RiskBadge level={risk_level} />
+            </div>
           </div>
         </CardHeader>
         <CardContent>

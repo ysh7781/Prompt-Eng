@@ -19,37 +19,48 @@ impl Analyzer {
     }
 
     pub fn with_gemini_key(api_key: Option<String>) -> Self {
-        let ai_analyzer = api_key.map(|k| AiAnalyzer::new(Some(k)));
+        let ai_analyzer = api_key
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty())
+            .map(|k| AiAnalyzer::new(Some(k)));
         Self { ai_analyzer }
     }
 
-    /// Performs async hybrid scanning: uses Google Gemini AI when configured,
-    /// and smoothly falls back to deterministic heuristic scanning if unavailable.
-    pub async fn analyze_message_hybrid(&self, text: &str) -> ScoreResult {
-        if let Some(ai) = &self.ai_analyzer {
-            if let Some(ai_result) = ai.analyze_content(text, "message").await {
-                return ai_result;
-            }
+    pub fn with_ai_analyzer(ai_analyzer: AiAnalyzer) -> Self {
+        Self {
+            ai_analyzer: Some(ai_analyzer),
         }
-        self.analyze_message(text)
     }
 
-    /// Performs async hybrid URL scanning: uses Google Gemini AI when configured,
-    /// and smoothly falls back to deterministic structural/heuristic analysis if unavailable.
-    pub async fn analyze_url_hybrid(&self, url: &str) -> ScoreResult {
+    /// Performs async hybrid scanning: combines Google Gemini AI semantic analysis
+    /// with deterministic heuristic checks so known threats are never missed.
+    pub async fn analyze_message_hybrid(&self, text: &str) -> ScoreResult {
+        let heuristic = self.analyze_message(text);
         if let Some(ai) = &self.ai_analyzer {
-            if let Some(ai_result) = ai.analyze_content(url, "url").await {
-                return ai_result;
+            if let Some(ai_result) = ai.analyze_content(text, "message").await {
+                return merge_ai_and_heuristic(ai_result, heuristic);
             }
         }
-        self.analyze_url(url)
+        heuristic
+    }
+
+    /// Performs async hybrid URL scanning: combines Google Gemini AI semantic analysis
+    /// with deterministic structural/heuristic URL checks.
+    pub async fn analyze_url_hybrid(&self, url: &str) -> ScoreResult {
+        let heuristic = self.analyze_url(url);
+        if let Some(ai) = &self.ai_analyzer {
+            if let Some(ai_result) = ai.analyze_content(url, "url").await {
+                return merge_ai_and_heuristic(ai_result, heuristic);
+            }
+        }
+        heuristic
     }
 
     /// Performs full multi-layered threat analysis on a message body using deterministic heuristics.
     pub fn analyze_message(&self, text: &str) -> ScoreResult {
         let mut findings = vec![];
 
-        // 1. Keyword rules (credentials, urgency, prize, impersonation, delivery, payment)
+        // 1. Keyword rules (credentials, urgency, prize, impersonation, delivery, payment, fees)
         findings.extend(keyword_rules::check_keywords(text));
 
         // 2. Message structural heuristics (minimal text with links, etc.)
@@ -81,6 +92,28 @@ impl Analyzer {
 
         scoring::build_score_result(findings)
     }
+}
+
+fn merge_ai_and_heuristic(mut ai: ScoreResult, heuristic: ScoreResult) -> ScoreResult {
+    ai.is_ai_powered = true;
+
+    if heuristic.score > ai.score {
+        ai.score = heuristic.score.clamp(0, 100);
+        ai.risk_level = scoring::classify_risk(ai.score).to_string();
+    }
+
+    let mut seen: HashSet<String> = ai.findings.iter().map(|f| f.rule_code.clone()).collect();
+    for f in heuristic.findings {
+        if seen.insert(f.rule_code.clone()) {
+            ai.findings.push(f);
+        }
+    }
+
+    if ai.recommendations.is_empty() {
+        ai.recommendations = heuristic.recommendations;
+    }
+
+    ai
 }
 
 impl Default for Analyzer {

@@ -149,6 +149,11 @@ function LandingPage() {
       type: 'message',
     },
     {
+      label: 'USPS Parcel Fee',
+      text: 'USPS: Your parcel #US9274810356 is held at our facility due to an incomplete address. A redelivery fee of $1.99 is required within 24 hours or the item will be returned to sender. Confirm here: usps-redelivery-track.co/confirm?id=9274810356',
+      type: 'message',
+    },
+    {
       label: 'Suspicious URL',
       text: 'http://secure-online-login.xyz/banking/verify',
       type: 'url',
@@ -169,16 +174,7 @@ function LandingPage() {
       const isUrl =
         input.startsWith('http://') ||
         input.startsWith('https://') ||
-        (!input.includes(' ') &&
-          (input.includes('.xyz') ||
-            input.includes('.com') ||
-            input.includes('.in') ||
-            input.includes('.org') ||
-            input.includes('.net') ||
-            input.includes('.tk') ||
-            input.includes('.top') ||
-            input.includes('.live') ||
-            input.includes('.online')))
+        /^[^\s]+\.[a-z]{2,}(?::\d+)?(?:\/[^\s]*)?$/i.test(input)
 
       const inputType = isUrl ? 'url' : 'message'
       const res = await demoScan({ input, input_type: inputType })
@@ -688,7 +684,7 @@ function LandingPage() {
             <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-1">
               <span className="text-xs text-neutral-500 flex items-center gap-1.5">
                 <Sparkles className="h-3.5 w-3.5 text-blue-500 shrink-0" />
-                <span>AI Threat Analysis (Google Gemini) — Zero credential retention</span>
+                <span>Hybrid Threat Analysis (Google Gemini AI + Heuristic Engine) — Zero credential retention</span>
               </span>
 
               <button
@@ -722,9 +718,13 @@ function LandingPage() {
                       {liveResult.level} Risk
                     </span>
                     <span className="text-xs font-semibold text-neutral-700">Analysis Verdict</span>
-                    {liveResult.isAiPowered && (
+                    {liveResult.isAiPowered ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
                         <Sparkles className="h-2.5 w-2.5 text-blue-600" /> Gemini AI
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                        Heuristic Engine (AI Fallback)
                       </span>
                     )}
                   </div>

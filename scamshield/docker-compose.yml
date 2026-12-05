@@ -37,6 +37,8 @@ services:
       HOST: 0.0.0.0
       PORT: 8080
       RUST_LOG: info
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
     ports:
       - "8080:8080"
 

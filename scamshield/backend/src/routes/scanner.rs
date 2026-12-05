@@ -126,5 +126,33 @@ mod tests {
         let res = app.oneshot(req).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
     }
+
+    #[tokio::test]
+    async fn test_scanner_demo_flags_usps_redelivery_scam_without_ai_key() {
+        let state = create_test_state();
+        let app = router(state);
+
+        let payload = serde_json::json!({
+            "input": "USPS: Your parcel #US9274810356 is held at our facility due to an incomplete address. A redelivery fee of $1.99 is required within 24 hours or the item will be returned to sender. Confirm here: usps-redelivery-track.co/confirm?id=9274810356",
+            "input_type": "message"
+        });
+
+        let req = Request::builder()
+            .uri("/demo")
+            .method("POST")
+            .header("Content-Type", "application/json")
+            .body(Body::from(payload.to_string()))
+            .unwrap();
+
+        let res = app.oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let body_bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
+        assert_eq!(json["is_ai_powered"].as_bool(), Some(false));
+        assert_eq!(json["risk_level"].as_str(), Some("critical"));
+        assert!(json["risk_score"].as_i64().unwrap_or(0) >= 75);
+        assert!(!json["findings"].as_array().unwrap().is_empty());
+    }
 }
 

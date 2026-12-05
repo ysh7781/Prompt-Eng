@@ -44,8 +44,21 @@ describe('ScanResult Component', () => {
       findings: [],
       recommendations: [],
       analyzed_at: '2024-01-01T12:00:00Z',
+      is_ai_powered: false,
     }
     render(<ScanResult result={safeResult} />)
     expect(screen.getByText(/No threats detected/i)).toBeInTheDocument()
+    expect(screen.getByText(/Heuristic Engine \(AI Fallback\)/i)).toBeInTheDocument()
+  })
+
+  it('renders Gemini AI badge and intelligence summary when AI-powered', () => {
+    const aiResult = {
+      ...mockResult,
+      is_ai_powered: true,
+      ai_analysis: 'USPS smishing attempt with fake redelivery fee and lookalike domain.',
+    }
+    render(<ScanResult result={aiResult} />)
+    expect(screen.getByText(/Google Gemini AI/i)).toBeInTheDocument()
+    expect(screen.getByText(/USPS smishing attempt with fake redelivery fee/i)).toBeInTheDocument()
   })
 })

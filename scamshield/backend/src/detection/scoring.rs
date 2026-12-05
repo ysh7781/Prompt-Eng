@@ -78,6 +78,12 @@ pub fn generate_recommendations(findings: &[Finding], risk_level: &str) -> Vec<S
             "PAYMENT_FAILURE_SCAM" => {
                 recs.push("Check your bank statement or merchant billing history directly before authorizing any payments.".to_string());
             }
+            "ADVANCE_FEE_SCAM" => {
+                recs.push("Never pay unexpected redelivery, customs, or processing fees requested via text message links.".to_string());
+            }
+            "BRAND_IMPERSONATION" => {
+                recs.push("Verify the link domain matches the organization's official website directly via a bookmark or trusted search.".to_string());
+            }
             "SUSPICIOUS_URL_SHORTENER" => {
                 recs.push("Avoid clicking shortened URLs; navigate directly to official websites through a search engine or browser bookmark.".to_string());
             }

@@ -233,4 +233,95 @@ mod tests {
         assert!(result.findings.iter().any(|f| f.rule_code == "HTTP_ONLY_URL"));
         assert!(result.score >= 30);
     }
+
+    #[test]
+    fn test_usps_redelivery_smishing_message_detected() {
+        let analyzer = Analyzer::new();
+        let text = "USPS: Your parcel #US9274810356 is held at our facility due to an incomplete address. A redelivery fee of $1.99 is required within 24 hours or the item will be returned to sender. Confirm here: usps-redelivery-track.co/confirm?id=9274810356";
+        let result = analyzer.analyze_message(text);
+
+        assert!(result.score >= 75, "Expected critical risk score >= 75, got {}", result.score);
+        assert_eq!(result.risk_level, "critical");
+        assert!(!result.is_ai_powered);
+        assert!(result.findings.iter().any(|f| f.rule_code == "URGENT_ACCOUNT_THREAT"));
+        assert!(result.findings.iter().any(|f| f.rule_code == "DELIVERY_SCAM"));
+        assert!(result.findings.iter().any(|f| f.rule_code == "ADVANCE_FEE_SCAM"));
+        assert!(result.findings.iter().any(|f| f.rule_code == "MISLEADING_DOMAIN"));
+        assert!(result.findings.iter().any(|f| f.rule_code == "BRAND_IMPERSONATION"));
+    }
+
+    #[test]
+    fn test_usps_lookalike_url_only_detected() {
+        let analyzer = Analyzer::new();
+        let result = analyzer.analyze_url("usps-redelivery-track.co/confirm?id=9274810356");
+
+        assert!(result.score >= 50, "Expected high risk score >= 50, got {}", result.score);
+        assert!(result.risk_level == "high" || result.risk_level == "critical");
+        assert!(result.findings.iter().any(|f| f.rule_code == "MISLEADING_DOMAIN"));
+        assert!(result.findings.iter().any(|f| f.rule_code == "BRAND_IMPERSONATION"));
+    }
+
+    #[test]
+    fn test_official_usps_and_benign_domains_not_flagged_as_impersonation() {
+        let analyzer = Analyzer::new();
+
+        let official = analyzer.analyze_message(
+            "USPS: Your parcel #9400111899223344556677 has been delivered. Track at https://tools.usps.com/go/TrackConfirmAction",
+        );
+        assert_eq!(official.score, 0, "Official USPS tracking alert should not trigger scam rules: {:?}", official.findings);
+        assert_eq!(official.risk_level, "low");
+
+        let backups = analyzer.analyze_url("https://backups.com/pricing");
+        assert!(!backups.findings.iter().any(|f| f.rule_code == "BRAND_IMPERSONATION"));
+        assert!(!backups.findings.iter().any(|f| f.rule_code == "MISLEADING_DOMAIN"));
+
+        let negated_fee = keyword_rules::check_keywords("There is no redelivery fee for this delivery.");
+        assert!(!negated_fee.iter().any(|f| f.rule_code == "ADVANCE_FEE_SCAM"));
+    }
+
+    #[tokio::test]
+    async fn test_hybrid_analyzer_reports_ai_vs_fallback_and_keeps_heuristic_floor() {
+        let msg = "USPS: Your parcel #US9274810356 is held at our facility due to an incomplete address. A redelivery fee of $1.99 is required within 24 hours or the item will be returned to sender. Confirm here: usps-redelivery-track.co/confirm?id=9274810356";
+
+        // 1. Without AI key -> is_ai_powered == false, heuristic catches scam
+        let fallback_analyzer = Analyzer::with_gemini_key(None);
+        let fallback_res = fallback_analyzer.analyze_message_hybrid(msg).await;
+        assert!(!fallback_res.is_ai_powered);
+        assert!(fallback_res.ai_analysis.is_none());
+        assert_eq!(fallback_res.risk_level, "critical");
+        assert!(fallback_res.score >= 75);
+
+        // 2. With mock AI that under-scores -> hybrid keeps heuristic floor & preserves is_ai_powered == true
+        let app = axum::Router::new().route(
+            "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            axum::routing::post(|| async {
+                axum::Json(serde_json::json!({
+                    "candidates": [{
+                        "content": {
+                            "parts": [{
+                                "text": "{\"risk_score\":40,\"risk_level\":\"moderate\",\"ai_analysis\":\"Suspicious delivery link detected.\",\"findings\":[{\"rule_code\":\"AI_SUSPICIOUS_LINK\",\"category\":\"malicious_link\",\"description\":\"Unofficial tracking URL\",\"severity\":\"medium\",\"score_contribution\":20,\"evidence\":\"usps-redelivery-track.co\"}],\"recommendations\":[\"Use official usps.com\"]}"
+                            }]
+                        }
+                    }]
+                }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
+
+        let ai = AiAnalyzer::with_api_base(
+            Some("test-key".to_string()),
+            format!("http://{}", addr),
+            None,
+        );
+        let hybrid_analyzer = Analyzer::with_ai_analyzer(ai);
+        let hybrid_res = hybrid_analyzer.analyze_message_hybrid(msg).await;
+        assert!(hybrid_res.is_ai_powered);
+        assert!(hybrid_res.ai_analysis.is_some());
+        assert_eq!(hybrid_res.risk_level, "critical");
+        assert!(hybrid_res.score >= 75);
+        assert!(hybrid_res.findings.iter().any(|f| f.rule_code == "AI_SUSPICIOUS_LINK"));
+        assert!(hybrid_res.findings.iter().any(|f| f.rule_code == "MISLEADING_DOMAIN"));
+    }
 }
