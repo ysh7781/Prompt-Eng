@@ -158,7 +158,13 @@ impl AiAnalyzer {
             .map(|m| m.trim().to_string())
             .filter(|m| !m.is_empty());
 
-        Self::with_api_base(api_key, DEFAULT_GEMINI_API_BASE, model_override)
+        let api_base = std::env::var("GEMINI_API_BASE_URL")
+            .ok()
+            .map(|u| u.trim().trim_end_matches('/').to_string())
+            .filter(|u| !u.is_empty())
+            .unwrap_or_else(|| DEFAULT_GEMINI_API_BASE.to_string());
+
+        Self::with_api_base(api_key, api_base, model_override)
     }
 
     pub fn with_api_base(
@@ -250,6 +256,12 @@ impl AiAnalyzer {
                 "Gemini model '{}' returned HTTP {}: {}",
                 model, status, err_body
             );
+            let lower_err = err_body.to_lowercase();
+            if lower_err.contains("location is not supported")
+                || (lower_err.contains("failed_precondition") && lower_err.contains("location"))
+            {
+                return Err(ModelAttemptError::AuthDenied);
+            }
             return Err(ModelAttemptError::Retryable);
         }
 
@@ -710,5 +722,49 @@ mod tests {
         assert!(result.is_ai_powered);
         assert_eq!(result.score, 90);
         assert_eq!(result.risk_level, "critical");
+    }
+
+    #[tokio::test]
+    async fn test_ai_analyzer_fast_fails_on_geo_block_precondition() {
+        let call_count = Arc::new(AtomicUsize::new(0));
+        let counter_clone = call_count.clone();
+
+        let app = Router::new()
+            .route(
+                "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+                post(|AxumState(counter): AxumState<Arc<AtomicUsize>>| async move {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    (
+                        StatusCode::BAD_REQUEST,
+                        Json(serde_json::json!({
+                            "error": {
+                                "code": 400,
+                                "message": "User location is not supported for the API use.",
+                                "status": "FAILED_PRECONDITION"
+                            }
+                        })),
+                    )
+                }),
+            )
+            .with_state(counter_clone);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let analyzer = AiAnalyzer::with_api_base(
+            Some("test-gemini-key".to_string()),
+            format!("http://{}", addr),
+            None,
+        );
+
+        let result = analyzer
+            .analyze_content("USPS parcel fee scam", "message")
+            .await;
+
+        assert!(result.is_none());
+        assert_eq!(call_count.load(Ordering::SeqCst), 1);
     }
 }

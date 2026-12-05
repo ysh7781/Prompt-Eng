@@ -39,6 +39,7 @@ services:
       RUST_LOG: info
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-}
+      GEMINI_API_BASE_URL: ${GEMINI_API_BASE_URL:-}
     ports:
       - "8080:8080"
 
